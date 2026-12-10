@@ -1,17 +1,31 @@
+import asyncio
 from collections.abc import Iterator
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
 
+from app.ai import AIConfigurationError, OpenAICompatibleChatModel
 from app.db import get_db
 from app.main import create_app
 from app.sender import FakeEmailSender
 from app.services import CampaignService
 from app.worker import CampaignWorker
+
+
+class FakeChatCompletionProvider:
+    model_name = "test-model"
+
+    def __init__(self) -> None:
+        self.prompts: list[tuple[str, str]] = []
+
+    async def complete(self, system_prompt: str, user_prompt: str) -> str:
+        self.prompts.append((system_prompt, user_prompt))
+        return "A helpful, reviewable campaign draft."
 
 
 @pytest.fixture
@@ -23,7 +37,11 @@ def campaign_client() -> Iterator[tuple[TestClient, FakeEmailSender, sessionmake
     )
     session_factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     sender = FakeEmailSender()
-    application = create_app(sender=sender, session_factory=session_factory)
+    application = create_app(
+        sender=sender,
+        session_factory=session_factory,
+        draft_provider=FakeChatCompletionProvider(),
+    )
 
     def override_get_db():
         with session_factory() as session:
@@ -44,6 +62,62 @@ def test_request_validation_uses_error_format(
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
     assert "issues" in response.json()["error"]["details"]
+
+
+def test_ai_campaign_draft_returns_reviewable_text(
+    campaign_client: tuple[TestClient, FakeEmailSender, sessionmaker],
+) -> None:
+    client, _, _ = campaign_client
+    response = client.post(
+        "/v1/ai/campaign-drafts",
+        json={
+            "goal": "Announce our spring collection",
+            "audience": "Existing customers",
+            "tone": "Warm and concise",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "draft": "A helpful, reviewable campaign draft.",
+        "model": "test-model",
+    }
+    provider = client.app.state.campaign_draft_service.provider
+    assert "Existing customers" in provider.prompts[0][1]
+    assert "Do not invent product facts" in provider.prompts[0][0]
+
+
+def test_ai_provider_uses_openai_compatible_chat_completions() -> None:
+    captured: dict[str, object] = {}
+
+    async def mock_response(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["authorization"] = request.headers["Authorization"]
+        captured["payload"] = await request.aread()
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Generated copy"}}]},
+        )
+
+    provider = OpenAICompatibleChatModel(
+        base_url="https://ai.example.test/v1",
+        api_key="test-key",
+        model_name="test-model",
+        transport=httpx.MockTransport(mock_response),
+    )
+    result = asyncio.run(provider.complete("system", "user"))
+
+    assert result == "Generated copy"
+    assert captured["url"] == "https://ai.example.test/v1/chat/completions"
+    assert captured["authorization"] == "Bearer test-key"
+    assert b'"model":"test-model"' in captured["payload"]
+
+
+def test_ai_provider_requires_api_key() -> None:
+    provider = OpenAICompatibleChatModel(api_key="")
+
+    with pytest.raises(AIConfigurationError):
+        asyncio.run(provider.complete("system", "user"))
 
 
 def test_rejects_non_csv_upload(

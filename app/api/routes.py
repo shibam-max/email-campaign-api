@@ -7,10 +7,25 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.errors import UnsupportedMedia
-from app.schemas import CampaignCreated, CampaignProgress, RecipientPage
+from app.schemas import (
+    CampaignCreated,
+    CampaignDraftRequest,
+    CampaignDraftResponse,
+    CampaignProgress,
+    RecipientPage,
+)
 from app.services import MAX_CSV_FILE_SIZE, CampaignService
 
 router = APIRouter(prefix="/v1/campaigns", tags=["campaigns"])
+ai_router = APIRouter(prefix="/v1/ai", tags=["ai"])
+
+
+@ai_router.post("/campaign-drafts", response_model=CampaignDraftResponse)
+async def generate_campaign_draft(
+    payload: CampaignDraftRequest,
+    request: Request,
+) -> CampaignDraftResponse:
+    return await request.app.state.campaign_draft_service.generate(payload)
 
 
 @router.post("", response_model=CampaignCreated, status_code=202)

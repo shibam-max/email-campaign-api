@@ -3,13 +3,40 @@
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.ai import ChatCompletionProvider
 from app.csv_parser import parse_email_csv
 from app.errors import BadRequest, NotFound, PayloadTooLarge
 from app.models import Campaign
 from app.repository import CampaignRepository
-from app.schemas import CampaignProgress, RecipientPage, RecipientResponse
+from app.schemas import (
+    CampaignDraftRequest,
+    CampaignDraftResponse,
+    CampaignProgress,
+    RecipientPage,
+    RecipientResponse,
+)
 
 MAX_CSV_FILE_SIZE = 10 * 1024 * 1024
+
+
+class CampaignDraftService:
+    def __init__(self, provider: ChatCompletionProvider) -> None:
+        self.provider = provider
+
+    async def generate(self, request: CampaignDraftRequest) -> CampaignDraftResponse:
+        draft = await self.provider.complete(
+            system_prompt=(
+                "Write a concise, helpful plain-text email campaign message. "
+                "Do not invent product facts, discounts, or claims. "
+                "Return only the message body, with no analysis or markdown."
+            ),
+            user_prompt=(
+                f"Campaign goal: {request.goal}\n"
+                f"Intended audience: {request.audience}\n"
+                f"Requested tone: {request.tone}"
+            ),
+        )
+        return CampaignDraftResponse(draft=draft, model=self.provider.model_name)
 
 
 class CampaignService:

@@ -7,15 +7,18 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.ai import ChatCompletionProvider, OpenAICompatibleChatModel
 from app.db import SessionLocal, create_tables
 from app.errors import AppError
 from app.sender import ConsoleEmailSender, EmailSender
+from app.services import CampaignDraftService
 from app.worker import CampaignWorker
 
 
 def create_app(
     sender: EmailSender | None = None,
     session_factory: sessionmaker[Session] = SessionLocal,
+    draft_provider: ChatCompletionProvider | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -39,6 +42,9 @@ def create_app(
         title="Email Campaign API",
         version="0.1.0",
         lifespan=lifespan,
+    )
+    application.state.campaign_draft_service = CampaignDraftService(
+        draft_provider if draft_provider is not None else OpenAICompatibleChatModel()
     )
 
     @application.exception_handler(AppError)
@@ -82,9 +88,10 @@ def create_app(
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    from app.api.routes import router
+    from app.api.routes import ai_router, router
 
     application.include_router(router)
+    application.include_router(ai_router)
     return application
 
 

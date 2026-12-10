@@ -14,12 +14,12 @@ dependencies = [
     "pydantic",
     "python-multipart",
     "email-validator",
+    "httpx",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest",
-    "httpx",
     "ruff",
 ]
 

@@ -2,7 +2,18 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+
+class CampaignDraftRequest(BaseModel):
+    goal: str = Field(min_length=3, max_length=1000)
+    audience: str = Field(min_length=2, max_length=500)
+    tone: str = Field(min_length=2, max_length=100)
+
+
+class CampaignDraftResponse(BaseModel):
+    draft: str
+    model: str
 
 
 class CampaignCreated(BaseModel):
